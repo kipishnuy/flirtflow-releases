@@ -5,7 +5,7 @@
 #   2. Obfuscated source is uploaded as source-protected.zip ✅
 #   3. This workflow detects the new release
 #   4. Waits for source-protected.zip, downloads it, builds Mac .dmg ✅
-#   5. Uploads .dmg to the SAME release ✅
+#   5. Uploads .dmg to the SAME release via gh CLI ✅
 #
 # Result: One command → both platforms in Releases
 
@@ -50,20 +50,20 @@ jobs:
         run: npm ci
 
       - name: Build Mac (no publish)
-        run: npx electron-builder --mac
+        run: npx electron-builder --mac --publish never
 
       - name: Upload Mac artifacts to existing release
         run: |
           TAG="${{ github.event.release.tag_name }}"
           echo "📤 Uploading Mac artifacts to release $TAG..."
-          gh release upload "$TAG" \
-            dist/*.dmg \
-            dist/*.dmg.blockmap \
-            dist/*-mac.zip \
-            dist/*-mac.zip.blockmap \
-            dist/latest-mac.yml \
-            --repo bodik061200/flirtflow-releases \
-            --clobber
+          for f in dist/*.dmg dist/*.dmg.blockmap dist/*-mac.zip dist/*-mac.zip.blockmap dist/latest-mac.yml; do
+            if [ -f "$f" ]; then
+              echo "  Uploading $(basename $f)..."
+              gh release upload "$TAG" "$f" \
+                --repo bodik061200/flirtflow-releases \
+                --clobber
+            fi
+          done
           echo "✅ Mac artifacts uploaded"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
