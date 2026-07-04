@@ -14,17 +14,24 @@ name: Build Mac on Release
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build (e.g. v1.3.4)'
+        required: true
 
 jobs:
   build-mac:
     runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
     
     steps:
       - name: Wait for source zip and download
         run: |
-          echo "⏳ Waiting for source-protected.zip in release ${{ github.event.release.tag_name }}..."
+          echo "⏳ Waiting for source-protected.zip in release $RELEASE_TAG..."
           for i in $(seq 1 30); do
-            if gh release download "${{ github.event.release.tag_name }}" \
+            if gh release download "$RELEASE_TAG" \
               --pattern "source-protected.zip" \
               --repo bodik061200/flirtflow-releases 2>/dev/null; then
               echo "✅ Downloaded source-protected.zip"
@@ -54,12 +61,11 @@ jobs:
 
       - name: Upload Mac artifacts to existing release
         run: |
-          TAG="${{ github.event.release.tag_name }}"
-          echo "📤 Uploading Mac artifacts to release $TAG..."
+          echo "📤 Uploading Mac artifacts to release $RELEASE_TAG..."
           for f in dist/*.dmg dist/*.dmg.blockmap dist/*-mac.zip dist/*-mac.zip.blockmap dist/latest-mac.yml; do
             if [ -f "$f" ]; then
               echo "  Uploading $(basename $f)..."
-              gh release upload "$TAG" "$f" \
+              gh release upload "$RELEASE_TAG" "$f" \
                 --repo bodik061200/flirtflow-releases \
                 --clobber
             fi
