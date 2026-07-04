@@ -44,13 +44,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build & upload Mac to existing release
-        run: npx electron-builder --mac --publish always
+      - name: Build Mac (no publish)
+        run: npx electron-builder --mac
+
+      - name: Upload Mac artifacts to existing release
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          echo "📤 Uploading Mac artifacts to release $TAG..."
+          gh release upload "$TAG" \
+            dist/*.dmg \
+            dist/*.dmg.blockmap \
+            dist/*-mac.zip \
+            dist/*-mac.zip.blockmap \
+            dist/latest-mac.yml \
+            --repo bodik061200/flirtflow-releases \
+            --clobber
+          echo "✅ Mac artifacts uploaded"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          EP_GH_IGNORE_TIME: true
