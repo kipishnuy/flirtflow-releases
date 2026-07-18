@@ -1,13 +1,16 @@
 # FlirtFlow — Auto-Build Mac on Release
-# 
+#
 # When you run `npm run publish:protected` locally:
 #   1. Windows .exe is built + published to GitHub Release ✅
 #   2. Obfuscated source is uploaded as source-protected.zip ✅
 #   3. This workflow detects the new release
 #   4. Waits for source-protected.zip, downloads it, builds Mac .dmg ✅
-#   5. Uploads .dmg to the SAME release via gh CLI ✅
+#   5. Uploads .dmg to the SAME release ✅
 #
 # Result: One command → both platforms in Releases
+#
+# You can also re-run it by hand for any existing tag:
+#   Actions → Build Mac on Release → Run workflow → enter tag (e.g. v1.4.1)
 
 name: Build Mac on Release
 
@@ -17,27 +20,34 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build (e.g. v1.3.4)'
+        description: 'Release tag to build Mac for (e.g. v1.4.1)'
         required: true
 
 jobs:
   build-mac:
     runs-on: macos-latest
+
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
-    
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+
     steps:
       - name: Wait for source zip and download
         run: |
           echo "⏳ Waiting for source-protected.zip in release $RELEASE_TAG..."
           for i in $(seq 1 30); do
-            if gh release download "$RELEASE_TAG" \
-              --pattern "source-protected.zip" \
-              --repo bodik061200/flirtflow-releases 2>/dev/null; then
-              echo "✅ Downloaded source-protected.zip"
-              exit 0
+            # Only download once GitHub reports the asset as fully uploaded,
+            # otherwise we grab a truncated file and fail at extract time.
+            STATE=$(gh api "repos/kipishnuy/flirtflow-releases/releases/tags/$RELEASE_TAG" \
+              --jq '.assets[] | select(.name=="source-protected.zip") | .state' 2>/dev/null || true)
+            if [ "$STATE" = "uploaded" ]; then
+              if gh release download "$RELEASE_TAG" \
+                --pattern "source-protected.zip" \
+                --repo kipishnuy/flirtflow-releases --clobber; then
+                echo "✅ Downloaded source-protected.zip"
+                exit 0
+              fi
             fi
-            echo "   Attempt $i/30 — not ready yet, waiting 10s..."
+            echo "   Attempt $i/30 — not ready yet (state: ${STATE:-missing}), waiting 10s..."
             sleep 10
           done
           echo "❌ source-protected.zip not found after 5 minutes"
@@ -46,30 +56,35 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
 
       - name: Extract source
-        run: unzip source-protected.zip -d .
+        run: |
+          # The archive is named .zip but the local packer may emit a tar
+          # (Windows `tar -a` picks the format from the extension and does not
+          # always produce zip). Detect the real format instead of assuming.
+          if unzip -tqq source-protected.zip >/dev/null 2>&1; then
+            echo "📦 Detected ZIP archive"
+            unzip -q source-protected.zip -d .
+          elif tar -tf source-protected.zip >/dev/null 2>&1; then
+            echo "📦 Detected TAR archive (named .zip)"
+            tar -xf source-protected.zip -C .
+          else
+            echo "❌ source-protected.zip is neither a valid zip nor a valid tar"
+            ls -la source-protected.zip
+            exit 1
+          fi
+          test -f package.json || { echo "❌ package.json missing after extract"; exit 1; }
+          test -d src || { echo "❌ src/ missing after extract"; exit 1; }
+          echo "✅ Source extracted"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Mac (no publish)
-        run: npx electron-builder --mac --publish never
-
-      - name: Upload Mac artifacts to existing release
-        run: |
-          echo "📤 Uploading Mac artifacts to release $RELEASE_TAG..."
-          for f in dist/*.dmg dist/*.dmg.blockmap dist/*-mac.zip dist/*-mac.zip.blockmap dist/latest-mac.yml; do
-            if [ -f "$f" ]; then
-              echo "  Uploading $(basename $f)..."
-              gh release upload "$RELEASE_TAG" "$f" \
-                --repo bodik061200/flirtflow-releases \
-                --clobber
-            fi
-          done
-          echo "✅ Mac artifacts uploaded"
+      - name: Build & upload Mac to existing release
+        run: npx electron-builder --mac --publish always
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          EP_GH_IGNORE_TIME: true
