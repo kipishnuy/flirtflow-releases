@@ -83,8 +83,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build & upload Mac to existing release
-        run: npx electron-builder --mac --publish always
+      - name: Build Mac
+        run: npx electron-builder --mac --publish never
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           EP_GH_IGNORE_TIME: true
+
+      # electron-builder's own publisher tries to CREATE the release and fails
+      # with 422 already_exists when the release is already published, so we
+      # attach the artifacts to the existing release ourselves.
+      - name: Upload Mac artifacts to existing release
+        run: |
+          shopt -s nullglob
+          FILES=(dist/*.dmg dist/*.dmg.blockmap dist/*-mac.zip dist/*-mac.zip.blockmap dist/latest-mac.yml)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "❌ No Mac artifacts found in dist/"
+            ls -la dist || true
+            exit 1
+          fi
+          echo "📤 Uploading: ${FILES[*]}"
+          gh release upload "$RELEASE_TAG" "${FILES[@]}" \
+            --repo kipishnuy/flirtflow-releases --clobber
+          echo "✅ Mac artifacts attached to $RELEASE_TAG"
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
