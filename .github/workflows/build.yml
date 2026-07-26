@@ -6,6 +6,7 @@
 #   3. This workflow detects the new release
 #   4. Waits for source-protected.zip, downloads it, builds Mac .dmg ✅
 #   5. Uploads .dmg to the SAME release ✅
+#   6. Deletes source-protected.zip from the release (public repo — no leftovers) ✅
 #
 # Result: One command → both platforms in Releases
 #
@@ -105,5 +106,22 @@ jobs:
           gh release upload "$RELEASE_TAG" "${FILES[@]}" \
             --repo kipishnuy/flirtflow-releases --clobber
           echo "✅ Mac artifacts attached to $RELEASE_TAG"
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+
+      # The source archive is build input, not a deliverable — the releases repo
+      # is public, so it must not linger there once the Mac build has consumed
+      # it. Runs only after a successful upload: if the build fails the archive
+      # stays put and the job can be re-run by hand for the same tag.
+      - name: Remove source archive from release
+        run: |
+          ASSET_ID=$(gh api "repos/kipishnuy/flirtflow-releases/releases/tags/$RELEASE_TAG" \
+            --jq '.assets[] | select(.name=="source-protected.zip") | .id' 2>/dev/null || true)
+          if [ -z "$ASSET_ID" ]; then
+            echo "ℹ️  source-protected.zip already gone from $RELEASE_TAG"
+            exit 0
+          fi
+          gh api -X DELETE "repos/kipishnuy/flirtflow-releases/releases/assets/$ASSET_ID"
+          echo "🗑️  source-protected.zip removed from $RELEASE_TAG"
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
